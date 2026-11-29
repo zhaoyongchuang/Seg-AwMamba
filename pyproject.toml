@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "seg-awmamba"
+version = "0.1.0"
+description = "Dual-branch objectives for semi-supervised 3D segmentation"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["torch>=2.0"]
+
+[tool.setuptools]
+packages = ["seg_awmamba"]
