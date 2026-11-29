@@ -10,5 +10,10 @@ readme = "README.md"
 requires-python = ">=3.9"
 dependencies = ["torch>=2.0"]
 
+[project.scripts]
+train-seg-awmamba = "train_seg_awmamba:main"
+predict-seg-awmamba = "predict_seg_awmamba:main"
+
 [tool.setuptools]
-packages = ["seg_awmamba"]
+packages = ["dataloader", "networks", "utils", "seg_awmamba"]
+py-modules = ["train_seg_awmamba", "predict_seg_awmamba"]

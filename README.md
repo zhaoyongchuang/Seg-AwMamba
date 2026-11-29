@@ -2,11 +2,19 @@
 
 Seg-AwMamba is a semi-supervised framework for binary 3D medical image segmentation. Its MambaSeg and V-Net branches exchange soft foreground targets on unlabeled patches. During training, a Deep Fuzzy-aware Critic Network (DFCN) scores each branch's prediction. At inference, the model averages the two foreground probability maps.
 
-This PyTorch package implements the segmentation and critic objectives, their alternating update, and two-branch inference. Pass the MambaSeg branch with its 3D Aware Mamba Core (TAMC), the V-Net branch, and their associated critics to the training interface.
+## Project layout
 
-## Run a CPU example
+| Path | Role |
+| --- | --- |
+| `dataloader/` | Load labeled and unlabeled preprocessed 3D patches. |
+| `networks/` | Seg-AwMamba model, MambaSeg and V-Net branch interfaces, and the DFCN interface. |
+| `utils/` | Paper objectives, alternating optimization, and checkpoint utilities. |
+| `train_seg_awmamba.py` | Train both branches and their critics. Save the segmentation weights for inference. |
+| `predict_seg_awmamba.py` | Load the trained segmentation branches and average their foreground probabilities. |
 
-With Python 3.9+ and PyTorch 2.0+ installed, run from the repository root:
+## CPU example
+
+With Python 3.9+ and PyTorch 2.0+ installed, run from the repository root.
 
 ```sh
 python -m pip install -e .
@@ -14,7 +22,21 @@ python -m examples.smoke
 python -m unittest discover -s tests
 ```
 
-The example runs one optimizer step on labeled and unlabeled synthetic volumes using small convolutional modules, prints each branch's losses, and computes an ensemble prediction.
+The example uses small convolutional modules and synthetic labeled and unlabeled patches. It exercises both entry points, including writing a checkpoint and loading it for prediction.
+
+## Train and predict
+
+Prepare two CSV files. The labeled CSV has `image,mask` columns. The unlabeled CSV has an `image` column. Paths can be absolute or relative to the CSV. Each image is a preprocessed PyTorch tensor saved with `torch.save`, shaped `[C,D,H,W]`. Each mask is a binary tensor shaped `[1,D,H,W]`. The two training streams use the same channel count and patch dimensions.
+
+```sh
+python train_seg_awmamba.py --labeled labeled.csv --unlabeled unlabeled.csv \
+  --components networks.example_components --steps 2 --checkpoint seg_awmamba.pt
+
+python predict_seg_awmamba.py --image case.pt --checkpoint seg_awmamba.pt \
+  --components networks.example_components --output case_probability.pt
+```
+
+Prediction saves a foreground probability tensor shaped `[1,D,H,W]`. Select a custom component module with `--components` and use the same module for training and prediction. Both commands accept `--device` and `--help`.
 
 ## Objectives
 
@@ -31,20 +53,12 @@ The example runs one optimizer step on labeled and unlabeled synthetic volumes u
 
 For TML, the peer provides two separate tensors. Its segmentation probability provides the soft BCE target. Its post-sigmoid critic response determines which voxels pass the strict threshold $Z>T_m$ (default 0.2). At zero retention, TML and its gradient are zero. The adversarial terms sum over spatial sites and average over samples. The example reports the sum of the weighted terms for each branch.
 
-## Connect model components
+## Component interface
 
-```python
-from seg_awmamba import ObjectiveWeights, SegAwMamba, consistency_ramp, training_step
+A component module provides three PyTorch builders.
 
-model = SegAwMamba(mambaseg, vnet)
-critics = (dfcn_mambaseg, dfcn_vnet)
-# seg_optimizer owns both branches; critic_optimizer owns both critics.
-weights = ObjectiveWeights(lambda_u=consistency_ramp(epoch, ramp_epochs))
-terms = training_step(model, critics, seg_optimizer, critic_optimizer,
-                      images_l, labels_l, images_u, weights)
-```
+- `build_mambaseg(in_channels)` returns the MambaSeg branch with its 3D Aware Mamba Core (TAMC).
+- `build_vnet(in_channels)` returns the V-Net branch. Both branches map `[B,C,D,H,W]` images to `[B,1,D,H,W]` foreground logits.
+- `build_dfcn()` returns a Deep Fuzzy-aware Critic Network (DFCN). Each call creates a separate module that scores a single-channel mask or foreground probability map. Return voxel logits or `DFCNOutput(logits, memberships)` from `networks.seg_awmamba`. The optional entropy loss accepts differentiable memberships shaped `[B,K,D,H,W]`.
 
-- Both branches accept images shaped `[B,C,D,H,W]` and return one foreground logit per voxel. Labeled masks use `[B,1,D,H,W]` with values 0 and 1. The labeled and unlabeled batches may have different batch sizes and must share the same patch dimensions.
-- A prediction-input DFCN accepts a single-channel mask or foreground probability map. It returns voxel logits, optionally wrapped in `DFCNOutput(logits, memberships)`. Set a nonzero `lambda_f` only for a critic that exposes differentiable memberships shaped `[B,K,D,H,W]`.
-- In the segmentation update the critic parameters and running statistics are fixed while the generator loss differentiates through the critic input. In the critic update both segmentation predictions are detached.
-- Call `model.eval()` and run `model(images)` under `torch.inference_mode()` to obtain the ensemble foreground probability map. The inference model stores only the segmentation branches.
+The segmentation update holds the critics fixed while the generator loss differentiates through their inputs. The critic update uses detached segmentation predictions. Inference loads only the two segmentation branches.
