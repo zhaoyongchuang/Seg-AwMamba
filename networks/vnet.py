@@ -91,9 +91,9 @@ class DownsamplingConvBlock(nn.Module):
         return x
 
 
-class UpsamplingBlock(nn.Module):
+class Upsampling_function(nn.Module):
     def __init__(self, n_filters_in, n_filters_out, stride=2, normalization='none', mode_upsampling = 1):
-        super(UpsamplingBlock, self).__init__()
+        super(Upsampling_function, self).__init__()
 
         ops = []
         if mode_upsampling == 0:
@@ -172,16 +172,16 @@ class Decoder(nn.Module):
 
         convBlock = ConvBlock if not has_residual else ResidualConvBlock
 
-        self.block_five_up = UpsamplingBlock(n_filters * 16, n_filters * 8, normalization=normalization, mode_upsampling=up_type)
+        self.block_five_up = Upsampling_function(n_filters * 16, n_filters * 8, normalization=normalization, mode_upsampling=up_type)
 
         self.block_six = convBlock(3, n_filters * 8, n_filters * 8, normalization=normalization)
-        self.block_six_up = UpsamplingBlock(n_filters * 8, n_filters * 4, normalization=normalization, mode_upsampling=up_type)
+        self.block_six_up = Upsampling_function(n_filters * 8, n_filters * 4, normalization=normalization, mode_upsampling=up_type)
 
         self.block_seven = convBlock(3, n_filters * 4, n_filters * 4, normalization=normalization)
-        self.block_seven_up = UpsamplingBlock(n_filters * 4, n_filters * 2, normalization=normalization, mode_upsampling=up_type)
+        self.block_seven_up = Upsampling_function(n_filters * 4, n_filters * 2, normalization=normalization, mode_upsampling=up_type)
 
         self.block_eight = convBlock(2, n_filters * 2, n_filters * 2, normalization=normalization)
-        self.block_eight_up = UpsamplingBlock(n_filters * 2, n_filters, normalization=normalization, mode_upsampling=up_type)
+        self.block_eight_up = Upsampling_function(n_filters * 2, n_filters, normalization=normalization, mode_upsampling=up_type)
 
         self.block_nine = convBlock(1, n_filters, n_filters, normalization=normalization)
         self.out_conv = nn.Conv3d(n_filters, n_classes, 1, padding=0)
@@ -227,3 +227,52 @@ class VNet(nn.Module):
         features = self.encoder(input)
         out_seg1 = self.decoder1(features)
         return out_seg1
+
+class MCNet3d_v1(nn.Module):
+    def __init__(self, n_channels=3, n_classes=2, n_filters=16, normalization='none', has_dropout=False, has_residual=False):
+        super(MCNet3d_v1, self).__init__()
+
+        self.encoder = Encoder(n_channels, n_classes, n_filters,normalization,  has_dropout, has_residual)
+        self.decoder1 = Decoder(n_channels, n_classes, n_filters, normalization, has_dropout, has_residual, 0)
+        self.decoder2 = Decoder(n_channels, n_classes, n_filters, normalization, has_dropout, has_residual, 1)
+
+    def forward(self, input):
+        features = self.encoder(input)
+        out_seg1 = self.decoder1(features)
+        out_seg2 = self.decoder2(features)
+        return out_seg1, out_seg2
+
+class MCNet3d_v2(nn.Module):
+    def __init__(self, n_channels=3, n_classes=2, n_filters=16, normalization='none', has_dropout=False, has_residual=False):
+        super(MCNet3d_v2, self).__init__()
+
+        self.encoder = Encoder(n_channels, n_classes, n_filters, normalization, has_dropout, has_residual)
+        self.decoder1 = Decoder(n_channels, n_classes, n_filters, normalization, has_dropout, has_residual, 0)
+        self.decoder2 = Decoder(n_channels, n_classes, n_filters, normalization, has_dropout, has_residual, 1)
+        self.decoder3 = Decoder(n_channels, n_classes, n_filters, normalization, has_dropout, has_residual, 2)
+
+    def forward(self, input):
+        features = self.encoder(input)
+        out_seg1 = self.decoder1(features)
+        out_seg2 = self.decoder2(features)
+        out_seg3 = self.decoder3(features)
+        return out_seg1, out_seg2, out_seg3
+
+if __name__ == "__main__":
+    import torch
+    from thop import profile
+    import os
+    os.environ['CUDA_VISIBLE_DEVICES'] = '3'
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"Using device: {device}")
+
+    model = VNet(n_channels=1,n_classes=2).to(device)
+    x = torch.randn(1, 1, 96, 96, 96).to(device)
+
+    # 计算 FLOPs / MACs 和参数量
+    macs, params = profile(model, inputs=(x, ), verbose=False)
+    torch.cuda.synchronize()
+    max_mem = torch.cuda.max_memory_allocated(device) / 1024**2  # MB
+    print(f"Max GPU memory allocated: {max_mem:.2f} MB")
+    print(f"Computational complexity: {macs / 1e9:.2f} GMac")
+    print(f"Number of parameters: {params / 1e6:.2f} M")

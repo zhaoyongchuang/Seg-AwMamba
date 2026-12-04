@@ -9,14 +9,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Adapted for Seg-AwMamba with paper-facing module names.
 from __future__ import annotations
 import torch.nn as nn
 import torch
+from functools import partial
 
 from monai.networks.blocks.dynunet_block import UnetOutBlock
 from monai.networks.blocks.unetr_block import UnetrBasicBlock, UnetrUpBlock
 from mamba_ssm import Mamba
+import torch.nn.functional as F
 from dynamic_network_architectures.building_blocks.simple_conv_blocks import StackedConvBlocks
 
 
@@ -45,8 +46,6 @@ class Convs(torch.nn.Module):
 
 
 class TAMC(nn.Module):
-    """3D Aware Mamba Core operating on one flattened volumetric sequence."""
-
     def __init__(self, dim):
         super().__init__()
         self.dim = dim
@@ -94,6 +93,49 @@ class MlpChannel(nn.Module):
         return x
 
 
+class GSC(nn.Module):
+    def __init__(self, in_channles) -> None:
+        super().__init__()
+
+        self.proj = nn.Conv3d(in_channles, in_channles, 3, 1, 1)
+        self.norm = nn.InstanceNorm3d(in_channles)
+        self.nonliner = nn.ReLU()
+
+        self.proj2 = nn.Conv3d(in_channles, in_channles, 3, 1, 1)
+        self.norm2 = nn.InstanceNorm3d(in_channles)
+        self.nonliner2 = nn.ReLU()
+
+        self.proj3 = nn.Conv3d(in_channles, in_channles, 1, 1, 0)
+        self.norm3 = nn.InstanceNorm3d(in_channles)
+        self.nonliner3 = nn.ReLU()
+
+        self.proj4 = nn.Conv3d(in_channles, in_channles, 1, 1, 0)
+        self.norm4 = nn.InstanceNorm3d(in_channles)
+        self.nonliner4 = nn.ReLU()
+
+    def forward(self, x):
+        x_residual = x
+
+        x1 = self.proj(x)
+        x1 = self.norm(x1)
+        x1 = self.nonliner(x1)
+
+        x1 = self.proj2(x1)
+        x1 = self.norm2(x1)
+        x1 = self.nonliner2(x1)
+
+        x2 = self.proj3(x)
+        x2 = self.norm3(x2)
+        x2 = self.nonliner3(x2)
+
+        x = x1 + x2
+        x = self.proj4(x)
+        x = self.norm4(x)
+        x = self.nonliner4(x)
+
+        return x + x_residual
+
+
 class MambaEncoder(nn.Module):
     def __init__(self, in_chans=1, depths=[2, 2, 2, 2], dims=[48, 96, 192, 384]):
         super().__init__()
@@ -111,6 +153,7 @@ class MambaEncoder(nn.Module):
             self.downsample_layers.append(downsample_layer)
 
         self.stages = nn.ModuleList()
+        # self.gscs = nn.ModuleList()
         for i in range(4):
             if i == 0 or i == 1:
                 stage = Convs(in_chans=dims[i], out_chans=dims[i],
@@ -119,6 +162,8 @@ class MambaEncoder(nn.Module):
                 stage = nn.Sequential(
                     *[TAMC(dim=dims[i]) for j in range(2)]
                 )
+                # stage = Convs(in_chans=dims[i], out_chans=dims[i],
+                #               kernel_size=3, stride_size=1, num_convs=3)
 
             self.stages.append(stage)
 
@@ -252,6 +297,12 @@ class MambaSeg(nn.Module):
             res_block=res_block,
         )
         self.out = UnetOutBlock(spatial_dims=spatial_dims, in_channels=48, out_channels=self.out_chans)
+
+    def proj_feat(self, x):
+        new_view = [x.size(0)] + self.proj_view_shape
+        x = x.view(new_view)
+        x = x.permute(self.proj_axes).contiguous()
+        return x
 
     def forward(self, x_in):
         outs = self.vit(x_in)

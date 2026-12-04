@@ -1,97 +1,114 @@
-"""Prediction-input Deep Fuzzy-aware Critic Network."""
-
 import torch
-from torch import nn
+import torch.nn as nn
+import torch.nn.functional as F
 
 
-class FuzzyClustering:
-    def __init__(self, num_clusters=2, max_iter=100, m=2, tol=1e-4):
+# -------------------------------------------------------
+# ① DiffFCMClusterer（修复梯度震荡 + 冻结机制 + entropy稳定）
+# -------------------------------------------------------
+class DiffFCMClusterer(nn.Module):
+    def __init__(self, feat_dim, num_clusters=4, m=2.0, eps=1e-8):
+        super().__init__()
         self.num_clusters = num_clusters
-        self.max_iter = max_iter
         self.m = m
-        self.tol = tol
+        self.eps = eps
 
-    def fit_predict(self, data_tensor):
-        U = torch.rand(data_tensor.size(0), self.num_clusters, device=data_tensor.device)
-        U /= torch.sum(U, dim=1, keepdim=True)
+        # 初始化中心（归一化），避免 collapse
+        centers = torch.randn(num_clusters, feat_dim)
+        self.centers = nn.Parameter(F.normalize(centers, p=2, dim=1))
 
-        for _ in range(self.max_iter):
-            centroids = torch.matmul(U.T, data_tensor)
-            centroids /= torch.sum(U.T, dim=1, keepdim=True)
+    def forward(self, feats, detach_center=False):
+        """
+        detach_center=True: 不更新聚类中心（warmup阶段）
+        feats: (B, Cfeat, D, H, W)
+        """
 
-            distances = torch.norm(data_tensor[:, None, :] - centroids[None, :, :], dim=-1)
-            U_new = 1 / (1 + (distances / self.tol) ** (2 / (self.m - 1)))
+        B, C, D, H, W = feats.shape
 
-            U = U_new / torch.sum(U_new, dim=1, keepdim=True)
+        # (BN, C)
+        feats_flat = feats.permute(0,2,3,4,1).contiguous().view(-1, C)
+        feats_flat = F.normalize(feats_flat, p=2, dim=1)
 
-            if torch.allclose(U, U_new, atol=self.tol):
-                break
+        # 是否冻结 cluster center
+        if detach_center:
+            centers = self.centers.detach()
+        else:
+            centers = self.centers
 
-        labels = torch.argmax(U, dim=1)
-        return labels
+        centers_norm = F.normalize(centers, p=2, dim=1)
 
+        # 欧氏距离
+        dist = torch.cdist(feats_flat, centers_norm, p=2) + self.eps
+
+        # fuzzy membership
+        power = 2.0 / (self.m - 1)
+        inv = (1.0 / dist) ** power
+        U = inv / (inv.sum(dim=1, keepdim=True) + self.eps)
+
+        U_3d = U.view(B, D, H, W, self.num_clusters).permute(0,4,1,2,3)
+
+        # 计算 entropy（加平滑避免 NaN）
+        U_safe = U_3d + 1e-6
+        H = -torch.sum(U_safe * torch.log(U_safe), dim=1, keepdim=True)  # (B,1,D,H,W)
+
+        return U_3d, H
+
+
+# -------------------------------------------------------
+# ② 稳定版 Fuzzy Clustering Critic
+# -------------------------------------------------------
 class DFCN(nn.Module):
-    def __init__(self, in_channels=1, dim=64, out_conv_channels=1, num_clusters=2):
-        super(DFCN, self).__init__()
-        conv1_channels = 16
-        conv2_channels = 32
-        conv3_channels = 64
-        self.out_conv_channels = out_conv_channels
-        self.num_clusters = num_clusters
 
-        self.conv1 = nn.Sequential(
-            nn.Conv3d(
-                in_channels=in_channels, out_channels=conv1_channels, kernel_size=1,
-                stride=1, padding=0, bias=False
-            ),
-            nn.BatchNorm3d(conv1_channels),
-            nn.LeakyReLU(0.2, inplace=True)
-        )
-        self.conv2 = nn.Sequential(
-            nn.Conv3d(
-                in_channels=conv1_channels, out_channels=conv2_channels, kernel_size=1,
-                stride=1, padding=0, bias=False
-            ),
-            nn.BatchNorm3d(conv2_channels),
-            nn.LeakyReLU(0.2, inplace=True)
-        )
-        self.conv3 = nn.Sequential(
-            nn.Conv3d(
-                in_channels=conv2_channels, out_channels=conv3_channels, kernel_size=1,
-                stride=1, padding=0, bias=False
-            ),
-            nn.BatchNorm3d(conv3_channels),
-            nn.LeakyReLU(0.2, inplace=True)
-        )
-        self.conv4 = nn.Sequential(
-            nn.Conv3d(
-                in_channels=conv3_channels + num_clusters, out_channels=out_conv_channels, kernel_size=1,
-                stride=1, padding=0, bias=False
-            ),
-            nn.BatchNorm3d(out_conv_channels),
-            nn.LeakyReLU(0.2, inplace=True)
+    def __init__(self, in_channels=2, feat_channels=32, num_clusters=4):
+        super().__init__()
+
+        # (Image + pred_logits)
+        self.conv = nn.Sequential(
+            nn.Conv3d(in_channels, feat_channels, 3, padding=1),
+            nn.InstanceNorm3d(feat_channels),
+            nn.LeakyReLU(0.1, inplace=True),
+
+            nn.Conv3d(feat_channels, feat_channels, 3, padding=1),
+            nn.InstanceNorm3d(feat_channels),
+            nn.LeakyReLU(0.1, inplace=True),
         )
 
-        self.clusterer = FuzzyClustering(num_clusters=num_clusters, max_iter=5)
+        # diff-FCM 聚类
+        self.clusterer = DiffFCMClusterer(feat_dim=feat_channels,
+                                          num_clusters=num_clusters,
+                                          m=2.0)
 
-    def forward(self, x):
-        features = self.conv1(x)
-        features = self.conv2(features)
-        features = self.conv3(features)
+        # cluster + feature 融合
+        self.fuse = nn.Sequential(
+            nn.Conv3d(feat_channels + num_clusters, 32, 1),
+            nn.LeakyReLU(0.1, inplace=True),
+            nn.Conv3d(32, 1, 1)
+        )
 
-        features_flattened = features.view(features.size(0), -1)
+    def forward(self, image, pred_logits, warmup=False, disagree=1.0):
+        """
+        image: (B,1,D,H,W)
+        pred_logits: (B,1,D,H,W) —— 使用 logits 而非 prob！
+        warmup=True → FCM center 不更新
+        """
 
-        cluster_labels = self.clusterer.fit_predict(features_flattened)
+        B = image.size(0)
 
-        cluster_labels_onehot = torch.zeros(features_flattened.size(0), self.num_clusters, device=x.device)
-        cluster_labels_onehot.scatter_(1, cluster_labels.unsqueeze(1), 1)
+        # 使用 logits 保留边界特征
+        x = torch.cat([image, pred_logits], dim=1)
 
-        cluster_labels_onehot = cluster_labels_onehot.unsqueeze(-1).unsqueeze(-1).unsqueeze(-1).expand(-1, -1,
-                                                                                                       features.size(2),
-                                                                                                       features.size(3),
-                                                                                                       features.size(4))
+        feats = self.conv(x)
 
-        features_with_clusters = torch.cat([features, cluster_labels_onehot], dim=1)
+        # cluster
+        U_3d, H_vox = self.clusterer(feats, detach_center=warmup)
 
-        output = self.conv4(features_with_clusters)
-        return output
+        # 融合（ cluster + feats ）
+        fused = torch.cat([feats, U_3d.detach()], dim=1)
+
+        delta = self.fuse(fused)  # 学习修正量（不是重建值）
+
+        # ************** 🔥核心：soft_map 是 pred_prob 的“校正版本”**************
+        # soft_map = torch.sigmoid(pred_logits + delta)
+        soft_map = torch.sigmoid(pred_logits + delta * disagree)
+
+        return soft_map, U_3d, H_vox, feats

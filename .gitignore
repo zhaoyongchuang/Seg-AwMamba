@@ -1,6 +1,10 @@
 __pycache__/
 *.py[cod]
-*.egg-info/
-.venv/
-build/
-dist/
+*.pth
+*.pt
+*.ckpt
+*.safetensors
+*.h5
+*.nii*
+seg_awmamba/
+runs/

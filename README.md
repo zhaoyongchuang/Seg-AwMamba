@@ -1,77 +1,33 @@
 # Seg-AwMamba
 
-Seg-AwMamba is a semi-supervised framework for binary 3D medical image segmentation. Its MambaSeg and V-Net branches exchange soft foreground targets on unlabeled patches. During training, a Deep Fuzzy-aware Critic Network (DFCN) scores each branch's prediction. At inference, the model averages the two foreground probability maps.
+Training and sliding-window ensemble evaluation for semi-supervised binary 3D medical image segmentation. The training and evaluation scripts read HDF5 volumes directly.
 
-## Project layout
-
-| Path | Role |
+| Path | Purpose |
 | --- | --- |
-| `dataloader/` | Load labeled and unlabeled preprocessed 3D patches. |
-| `networks/` | Seg-AwMamba model, MambaSeg (including TAMC), V-Net, and the prediction-input DFCN. |
-| `utils/` | Paper objectives, alternating optimization, and checkpoint utilities. |
-| `train_seg_awmamba.py` | Train both branches and their critics. Save the segmentation weights for inference. |
-| `predict_seg_awmamba.py` | Load the trained segmentation branches and average their foreground probabilities. |
+| `dual_fuzzy_semi.py` | Train both segmentation branches and their image-conditioned fuzzy critics. |
+| `eval_3d_ensemble_fuzzy.py` | Load the two selected segmentation checkpoints, average their foreground probabilities, apply a 0.5 cutoff and keep the largest connected component. |
+| `dataloader/` | Dataset readers, volume transforms and labeled/unlabeled batch sampler. |
+| `networks/` | V-Net, the MambaSeg branches, model factory and DFCN. |
+| `utils/` | Losses, schedules, segmentation metrics and sliding-window inference. |
 
-## CPU example
+## Data and training
 
-With Python 3.9+ and PyTorch 2.0+ installed, run from the repository root.
+The CUDA environment used for the example includes PyTorch, torchvision, MONAI, mamba-ssm (with Mamba and Mamba2), dynamic-network-architectures, tensorboardX, h5py, NumPy, SciPy, scikit-image, MedPy, nibabel and tqdm. The optional LA preprocessing script also uses pynrrd.
 
-```sh
-python -m pip install -e .
-python -m examples.smoke
-python -m unittest discover -s tests
-```
-
-The example uses small convolutional modules and synthetic labeled and unlabeled patches. It exercises both entry points, including writing a checkpoint and loading it for prediction.
-
-## Train and predict
-
-Prepare two CSV files. The labeled CSV has `image,mask` columns. The unlabeled CSV has an `image` column. Paths can be absolute or relative to the CSV. Each image is a preprocessed PyTorch tensor saved with `torch.save`, shaped `[C,D,H,W]`. Each mask is a binary tensor shaped `[1,D,H,W]`. The two training streams use the same channel count and patch dimensions.
+Set `SEG_AWMAMBA_DATA` to the parent of your dataset folders (default `../data`). For Hippocampus, provide `Hippocampus/train.txt`, `Hippocampus/test.txt` and `Hippocampus/Hippocampus_h5/hippocampus_<ID>.h5`. Preserve the IDs, including leading zeros. Each HDF5 contains an `image` volume and its binary foreground `label`. The first 11 of 110 training-list entries are labeled at 10%; the first 22 are labeled at 20%.
 
 ```sh
-python train_seg_awmamba.py --labeled labeled.csv --unlabeled unlabeled.csv \
-  --components networks.example_components --steps 2 --checkpoint seg_awmamba.pt
-
-python predict_seg_awmamba.py --image case.pt --checkpoint seg_awmamba.pt \
-  --components networks.example_components --output case_probability.pt
+export SEG_AWMAMBA_DATA=/path/to/data
+python dual_fuzzy_semi.py --dataset_name Hippocampus --percent 10 \
+  --model1 vnet --model2 MambaSegV2 --gpu 0 --root_path ./runs
+python eval_3d_ensemble_fuzzy.py --dataset_name Hippocampus --percent 10 \
+  --model1 vnet --model2 MambaSegV2 --gpu 0 --root_path ./runs
 ```
 
-Prediction saves a foreground probability tensor shaped `[1,D,H,W]`. Select a custom component module with `--components` and use the same module for training and prediction. Both commands accept `--device` and `--help`.
+Use the same branch arguments and output root for both commands. The evaluator reads `best_model_1_<model1>.pth` and `best_model_2_<model2>.pth` from `runs/seg_awmamba/Hippocampus_<model1>_<model2>_labelednum_10percent/`. These are saved separately when the corresponding branch improves at validation. The evaluator writes per-case volumes and reports Dice, Jaccard, HD95 and ASD.
 
-## Paper components on CUDA
+## Network names and training variant
 
-Use `networks.paper_components` to train or predict with the archived MambaSeg and V-Net branches and the two-cluster prediction-input DFCN. The public training entry uses the voxel-wise masked objective described below. The critic broadcasts a hard cluster assignment per sample and uses the default `--lambda-f 0`. The component names correspond to the paper and preserve the parameter keys of these archived networks.
+The default branch pair is V-Net and MambaSegV2 (`networks/mambaseg_v2.py`, formerly `mamba2seg.py`). The single-sequence MambaSeg branch with TAMC is in `networks/mambaseg.py` (formerly `segmambav2.py`). The factory also accepts the checkpoint names `Mamba2Seg` and `SegMambaV2`, respectively.
 
-The checked environment uses PyTorch 2.2.0, MONAI 1.4.0, mamba-ssm 2.2.4 and dynamic-network-architectures 0.4.2. Install the CUDA build of mamba-ssm for your PyTorch environment. Preprocess patches to spatial dimensions divisible by 16 with more than one spatial site in the deepest feature map. For example, use `64 × 64 × 64` patches.
-
-```sh
-python train_seg_awmamba.py --components networks.paper_components --device cuda \
-  --labeled labeled.csv --unlabeled unlabeled.csv --steps 15000 --batch-size 2 --checkpoint model.pt
-python predict_seg_awmamba.py --components networks.paper_components --device cuda \
-  --image case.pt --checkpoint model.pt --output probability.pt
-```
-
-## Objectives
-
-| Paper notation | Python function | Definition |
-| --- | --- | --- |
-| $L_{ce}$, $L_{dice}$, $L_{sup}$ | `l_ce`, `l_dice`, `l_sup` | Binary cross-entropy plus foreground soft Dice on labeled volumes. |
-| $L_u$ | `l_u` | Cross-entropy to the detached soft prediction of the peer branch. Each branch acts as receiver once. |
-| $L_m$ (TML) | `l_m` | Multiply voxel-wise BCE by the peer gate and average over the full patch. |
-| $L_{\mathrm{adv},G}$ | `l_adv_g` | Encourage the critic to classify the segmentation prediction as a reference mask. |
-| $L_{\mathrm{seg}}$ | `l_seg` | Combine the supervised, consistency, masked and adversarial generator terms. |
-| $L_{\mathrm{adv\_sup}}$, $L_{\mathrm{adv\_unsup}}$ | `l_adv_sup`, `l_adv_unsup` | Critic discrimination losses on reference masks and detached labeled/unlabeled predictions. |
-| $L_{\mathrm{fuzzy},c}$ | `l_fuzzy_c` | Entropy of continuous prototype memberships, averaged over voxels and samples. |
-| $L_c$ | `l_c` | Sum the two critic discrimination terms and the weighted membership entropy. |
-
-For TML, the peer provides two separate tensors. Its segmentation probability provides the soft BCE target. Its post-sigmoid critic response determines which voxels pass the strict threshold $Z>T_m$ (default 0.2). At zero retention, TML and its gradient are zero. The adversarial terms sum over spatial sites and average over samples. The example reports the sum of the weighted terms for each branch.
-
-## Component interface
-
-A component module provides three PyTorch builders.
-
-- `build_mambaseg(in_channels)` returns the MambaSeg branch with its 3D Aware Mamba Core (TAMC).
-- `build_vnet(in_channels)` returns the V-Net branch. Both branches map `[B,C,D,H,W]` images to `[B,1,D,H,W]` foreground logits.
-- `build_dfcn()` returns a Deep Fuzzy-aware Critic Network (DFCN). Each call creates a separate module that scores a single-channel mask or foreground probability map. Return voxel logits or `DFCNOutput(logits, memberships)` from `networks.seg_awmamba`. The optional entropy loss accepts differentiable memberships shaped `[B,K,D,H,W]`.
-
-The segmentation update holds the critics fixed while the generator loss differentiates through their inputs. The critic update uses detached segmentation predictions. Inference loads only the two segmentation branches.
+The training entry uses the image-conditioned DFCN in `networks/dfcn.py` (formerly `fuzzy_critic_light.py`). Each branch receives its peer's detached foreground probability as the target. Its own critic computes voxel memberships for four clusters. The pseudo-supervision term weights voxel-wise BCE by `exp(-5 * membership_entropy)` and averages over the patch. When the caller omits a disagreement map, the additive logit correction uses a unit multiplier. The training script uses continuous weights in this configuration. Checkpoints and patient data are supplied by the user.
