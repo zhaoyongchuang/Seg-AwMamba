@@ -1,3 +1,4 @@
+"""V-Net convolutional segmentation branch for volumetric inputs."""
 import torch
 from torch import nn
 

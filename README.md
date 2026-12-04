@@ -31,3 +31,10 @@ Use the same branch arguments and output root for both commands. The evaluator r
 The default branch pair is V-Net and MambaSegV2 (`networks/mambaseg_v2.py`, formerly `mamba2seg.py`). The single-sequence MambaSeg branch with TAMC is in `networks/mambaseg.py` (formerly `segmambav2.py`). The factory also accepts the checkpoint names `Mamba2Seg` and `SegMambaV2`, respectively.
 
 The training entry uses the image-conditioned DFCN in `networks/dfcn.py` (formerly `fuzzy_critic_light.py`). Each branch receives its peer's detached foreground probability as the target. Its own critic computes voxel memberships for four clusters. The pseudo-supervision term weights voxel-wise BCE by `exp(-5 * membership_entropy)` and averages over the patch. When the caller omits a disagreement map, the additive logit correction uses a unit multiplier. The training script uses continuous weights in this configuration. Checkpoints and patient data are supplied by the user.
+
+
+| Manuscript term | Implementation |
+|---|---|
+| MambaSeg and 3D Aware Mamba Core (TAMC), Section III-B | `networks/mambaseg.py` uses `networks/tamc.py` in the deepest two encoder stages. Each TAMC scans one flattened volume in tensor order. The separate `MambaSegV2` branch uses a bidirectional Mamba2 block. |
+| Deep Fuzzy-aware Critic Network (DFCN) | `networks/dfcn.py` contains the image-conditioned DFCN with voxel-wise fuzzy c-means memberships. |
+| Thresholded Mask Loss (TML), Eq. (13) | The [voxel-wise TML example](https://github.com/zhaoyongchuang/Seg-AwMamba/blob/aed1f8b507415bb4fbfbfdeaaf776b30cec65f2f/utils/losses.py) applies the peer response threshold before reduction. The current training entry uses `entropy_weighted_peer_loss` with a continuous receiving-branch weight. The legacy `utils.losses.loss_mask` applies its mask after BCE reduction. |

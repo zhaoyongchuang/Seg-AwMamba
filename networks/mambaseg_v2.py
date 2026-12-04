@@ -28,7 +28,8 @@ class Convs(nn.Module):
         return self.conv_layer(x)
 
 
-class Mamba2Block(nn.Module):
+class BidirectionalMamba2Block(nn.Module):
+    """Apply the same Mamba2 module in forward and reversed token order."""
     def __init__(self, dim, d_state=16, d_conv=4, expand=2, n_chunks=1, target_multiple=8):
         super().__init__()
         self.dim = dim
@@ -36,7 +37,7 @@ class Mamba2Block(nn.Module):
         self.n_chunks = n_chunks
         self.norm = nn.InstanceNorm3d(dim)
 
-        # --- 使用你提供的逻辑调整 headdim ---
+
         self.headdim = self._adjust_headdim(dim, expand, n_chunks, target_multiple)
 
         self.mamba = Mamba2(
@@ -50,30 +51,28 @@ class Mamba2Block(nn.Module):
         self.skip_scale = nn.Parameter(torch.ones(1))
 
     def _adjust_headdim(self, d_model, expand, n_chunks, target_multiple):
-        """
-        你的原始修复逻辑：确保 headdim 和 d_inner 满足 Mamba2 内核的倍数要求
-        """
-        # 防止 n_chunks 为 0 的保护
+        """Choose a head dimension compatible with the grouped Mamba2 scan."""
+
         if n_chunks == 0: n_chunks = 1
 
         headdim = d_model // n_chunks
         ratio = d_model * expand / headdim
         k = max(1, round(ratio / target_multiple))
         new_headdim = int((d_model * expand) / (k * target_multiple))
-        # print(f"[Mamba2] Adjust headdim={headdim} → {new_headdim}")
+
         return new_headdim
 
     def forward(self, x):
         x_norm = self.norm(x)
         b, c, d, h, w = x_norm.shape
 
-        # [B, C, D, H, W] -> [B, L, C]
+
         x_flat = x_norm.flatten(2).transpose(1, 2)
 
-        # *** 关键：即使 headdim 对了，内存也必须连续，否则依然会报 channel last layout 错误 ***
+
         x_flat = x_flat.contiguous()
 
-        # 双向扫描 (Bidirectional)
+
         x_fwd = self.mamba(x_flat)
         x_bwd = self.mamba(x_flat.flip(dims=[1])).flip(dims=[1])
         x_mamba = x_fwd + x_bwd
@@ -88,7 +87,7 @@ class MambaEncoder(nn.Module):
         self.downsample_layers = nn.ModuleList()
         self.stages = nn.ModuleList()
 
-        # Stage 0 Stem
+
         stem = nn.Sequential(
             nn.Conv3d(in_chans, dims[0], kernel_size=7, stride=2, padding=3),
             nn.InstanceNorm3d(dims[0]),
@@ -97,7 +96,7 @@ class MambaEncoder(nn.Module):
         self.downsample_layers.append(stem)
         self.stages.append(Convs(dims[0], dims[0], 3, 1, num_convs=2))
 
-        # Stages 1-3
+
         for i in range(3):
             down = nn.Sequential(
                 nn.InstanceNorm3d(dims[i]),
@@ -105,15 +104,15 @@ class MambaEncoder(nn.Module):
             )
             self.downsample_layers.append(down)
 
-            if i == 0: # Stage 1: Conv
+            if i == 0:
                 stage = Convs(dims[i+1], dims[i+1], 3, 1, num_convs=2)
-            else:      # Stage 2 & 3: Mamba
+            else:
                 stage = nn.Sequential(*[
-                    Mamba2Block(
+                    BidirectionalMamba2Block(
                         dim=dims[i+1],
-                        expand=2,    # 根据显存情况调整 expand
-                        n_chunks=1,  # 这里的 n_chunks 对应 mamba 的 ngroups
-                        target_multiple=8 # 传入你的目标倍数
+                        expand=2,
+                        n_chunks=1,
+                        target_multiple=8
                     ) for _ in range(depths[i+1])
                 ])
             self.stages.append(stage)
@@ -129,6 +128,7 @@ class MambaEncoder(nn.Module):
 
 
 class MambaSegV2(nn.Module):
+    """Bidirectional MambaSeg variant used by the image-conditioned training entry."""
     def __init__(
             self,
             in_chans=1,
@@ -146,15 +146,14 @@ class MambaSegV2(nn.Module):
         self.out_chans = out_chans
         self.feat_size = feat_size
 
-        # Encoder
+
         self.vit = MambaEncoder(
             in_chans,
             depths=depths,
             dims=feat_size,
         )
 
-        # Decoder (UNETR Style)
-        # Layer 3 (Bottleneck Upsample)
+
         self.decoder3 = UnetrUpBlock(
             spatial_dims=spatial_dims,
             in_channels=feat_size[3],
@@ -165,7 +164,7 @@ class MambaSegV2(nn.Module):
             res_block=res_block,
         )
 
-        # Layer 2
+
         self.decoder2 = UnetrUpBlock(
             spatial_dims=spatial_dims,
             in_channels=feat_size[2],
@@ -176,7 +175,7 @@ class MambaSegV2(nn.Module):
             res_block=res_block,
         )
 
-        # Layer 1
+
         self.decoder1 = UnetrUpBlock(
             spatial_dims=spatial_dims,
             in_channels=feat_size[1],
@@ -187,7 +186,7 @@ class MambaSegV2(nn.Module):
             res_block=res_block,
         )
 
-        # Final Upsample (Restoring resolution from Stem stride=2)
+
         self.final_up = nn.ConvTranspose3d(
             feat_size[0], feat_size[0], kernel_size=2, stride=2
         )
@@ -199,20 +198,23 @@ class MambaSegV2(nn.Module):
         )
 
     def forward(self, x_in):
-        # Encoder
-        outs = self.vit(x_in)
-        enc0 = outs[0] # 48
-        enc1 = outs[1] # 96
-        enc2 = outs[2] # 192
-        enc3 = outs[3] # 384
 
-        # Decoder
+        outs = self.vit(x_in)
+        enc0 = outs[0]
+        enc1 = outs[1]
+        enc2 = outs[2]
+        enc3 = outs[3]
+
+
         dec3 = self.decoder3(enc3, enc2)
         dec2 = self.decoder2(dec3, enc1)
         dec1 = self.decoder1(dec2, enc0)
 
-        # Final Output
+
         final_feature = self.final_up(dec1)
         logits = self.out(final_feature)
 
         return logits
+
+
+Mamba2Block = BidirectionalMamba2Block

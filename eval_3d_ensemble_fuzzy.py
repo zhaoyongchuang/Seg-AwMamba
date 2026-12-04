@@ -1,3 +1,4 @@
+"""Evaluate the Seg-AwMamba segmentation branches by averaging foreground probabilities."""
 from utils.paths import data_path
 import os
 import argparse
@@ -14,7 +15,7 @@ parser.add_argument('--model1', type=str, default='vnet', help='model1_name')
 parser.add_argument('--model2', type=str, default='MambaSegV2', help='model2_name')
 parser.add_argument('--gpu', type=str, default='1', help='GPU to use')
 parser.add_argument('--detail', type=int, default=1, help='print metrics for every samples?')
-# parser.add_argument('--labelnum', type=int, default=62, help='labeled data')
+
 parser.add_argument('--percent', type=str, default=10, help='trained samples percent')
 parser.add_argument('--nms', type=int, default=0, help='apply NMS post-procssing?')
 parser.add_argument('--lamda', type=float, default=1.0, help='weight to balance all losses')
@@ -40,8 +41,8 @@ elif FLAGS.dataset_name == "Pancreas_CT":
         image_list = f.readlines()
     image_list = [FLAGS.root_path + "/Pancreas_h5/" + item.replace('\n', '') + "_norm.h5" for item in image_list]
 elif FLAGS.dataset_name == "Knee":
-    # patch_size = (112, 112, 80)#原论文
-    patch_size = (80, 112, 112)#segmamba
+
+    patch_size = (80, 112, 112)
     FLAGS.root_path = data_path('Knee')
     with open(FLAGS.root_path + '/test.txt', 'r') as f:
         image_list = f.readlines()
@@ -103,7 +104,7 @@ def calculate_metric():
                                    patch_size=(64, 64, 64), stride_xy=16, stride_z=16,
                                    save_result=True, test_save_path=test_save_path,
                                    metric_detail=FLAGS.detail, nms=FLAGS.nms)
-    # elif FLAGS.data
+
     return avg_metric
 
 

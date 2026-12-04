@@ -177,7 +177,7 @@ class Pancreas(Dataset):
 
 
 class Knee(Dataset):
-    """ Keen Dataset """
+    """ Knee Dataset """
     def __init__(self, base_dir=None, split='train', num=None, transform=None):
         self._base_dir = data_path('Knee/')
         self.transform = transform

@@ -16,7 +16,7 @@ from functools import partial
 
 from monai.networks.blocks.dynunet_block import UnetOutBlock
 from monai.networks.blocks.unetr_block import UnetrBasicBlock, UnetrUpBlock
-from mamba_ssm import Mamba
+from .tamc import TAMC, MlpChannel
 import torch.nn.functional as F
 from dynamic_network_architectures.building_blocks.simple_conv_blocks import StackedConvBlocks
 
@@ -43,54 +43,6 @@ class Convs(torch.nn.Module):
 
     def forward(self, x):
         return self.conv_layer(x)
-
-
-class TAMC(nn.Module):
-    def __init__(self, dim):
-        super().__init__()
-        self.dim = dim
-        self.norm = nn.InstanceNorm3d(dim)
-        self.mamba = Mamba(
-            d_model=dim,  # Model dimension d_model
-        )
-
-        self.mlp_norm = nn.InstanceNorm3d(dim)
-        self.mlp = MlpChannel(dim, 4 * dim)
-
-    def forward(self, x):
-        x_skip = x
-        x = self.norm(x)
-        B, C = x.shape[:2]
-        assert C == self.dim
-        n_tokens = x.shape[2:].numel()
-        img_dims = x.shape[2:]
-        x = x.reshape(B, C, n_tokens).transpose(-1, -2)
-        x = self.mamba(x)
-
-        x = x.transpose(-1, -2).reshape(B, C, *img_dims)
-
-        x = x + x_skip
-
-        x_skip = x
-
-        x = self.mlp_norm(x)
-        x = self.mlp(x)
-
-        return x + x_skip
-
-
-class MlpChannel(nn.Module):
-    def __init__(self, hidden_size, mlp_dim, ):
-        super().__init__()
-        self.fc1 = nn.Conv3d(hidden_size, mlp_dim, 1)
-        self.act = nn.GELU()
-        self.fc2 = nn.Conv3d(mlp_dim, hidden_size, 1)
-
-    def forward(self, x):
-        x = self.fc1(x)
-        x = self.act(x)
-        x = self.fc2(x)
-        return x
 
 
 class GSC(nn.Module):
@@ -139,7 +91,7 @@ class GSC(nn.Module):
 class MambaEncoder(nn.Module):
     def __init__(self, in_chans=1, depths=[2, 2, 2, 2], dims=[48, 96, 192, 384]):
         super().__init__()
-        self.downsample_layers = nn.ModuleList()  # stem and 3 intermediate downsampling conv layers
+        self.downsample_layers = nn.ModuleList()
         stem = nn.Sequential(
             nn.Conv3d(in_chans, dims[0], kernel_size=7, stride=2, padding=3),
             Convs(dims[0], dims[0], kernel_size=3, stride_size=1, num_convs=2),
@@ -153,7 +105,7 @@ class MambaEncoder(nn.Module):
             self.downsample_layers.append(downsample_layer)
 
         self.stages = nn.ModuleList()
-        # self.gscs = nn.ModuleList()
+
         for i in range(4):
             if i == 0 or i == 1:
                 stage = Convs(in_chans=dims[i], out_chans=dims[i],
@@ -162,8 +114,7 @@ class MambaEncoder(nn.Module):
                 stage = nn.Sequential(
                     *[TAMC(dim=dims[i]) for j in range(2)]
                 )
-                # stage = Convs(in_chans=dims[i], out_chans=dims[i],
-                #               kernel_size=3, stride_size=1, num_convs=3)
+
 
             self.stages.append(stage)
 
@@ -182,6 +133,7 @@ class MambaEncoder(nn.Module):
 
 
 class MambaSeg(nn.Module):
+    """MambaSeg segmentation branch with single-sequence TAMC blocks (Section III-B)."""
     def __init__(
             self,
             in_chans=1,

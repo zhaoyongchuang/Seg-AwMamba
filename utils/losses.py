@@ -110,7 +110,8 @@ def loss_diff3(u_prediction_1, u_prediction_2):
     return loss_diff_avg
 
 
-def loss_mask(u_prediction_1, u_prediction_2, critic_segs, T_m): # 用途是生成mask，计算
+def loss_mask(u_prediction_1, u_prediction_2, critic_segs, T_m):
+    """Archived thresholded loss: the mask scales an already reduced BCE (Section III-A)."""
     gen_mask = (critic_segs.squeeze(0) > T_m).float()
     loss_a = gen_mask * CE(u_prediction_1,
                                         Variable(u_prediction_2.float(), requires_grad=False))
@@ -119,18 +120,18 @@ def loss_mask(u_prediction_1, u_prediction_2, critic_segs, T_m): # 用途是生�
 
     return loss_diff_avg
 def loss_mask_withoutcritic(u_prediction_1, u_prediction_2):
-    # gen_mask = (critic_segs.squeeze(0) > T_m).float()
+
     loss_a = CE(u_prediction_1,Variable(u_prediction_2.float(), requires_grad=False))
 
     loss_diff_avg = loss_a.mean()
 
     return loss_diff_avg
-def weighted_loss(generator_output, target, soft_mask): # soft_mask是一个soft掩码，形状与generator_output和target相同
-    # 计算每个位置的损失
-    loss = (generator_output - target) ** 2  # 假设使用平方误差损失
-    # 使用软掩码加权损失
+def weighted_loss(generator_output, target, soft_mask):
+
+    loss = (generator_output - target) ** 2
+
     weighted_loss = loss * soft_mask
-    # 返回加权损失的平均值
+
     return weighted_loss.mean()
 def disc_loss(pred, target, target_zeroes, target_ones):
     real_loss1 = CE(target, target_ones.float())
