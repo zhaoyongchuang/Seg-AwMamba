@@ -7,7 +7,7 @@ Seg-AwMamba is a semi-supervised framework for binary 3D medical image segmentat
 | Path | Role |
 | --- | --- |
 | `dataloader/` | Load labeled and unlabeled preprocessed 3D patches. |
-| `networks/` | Seg-AwMamba model, MambaSeg and V-Net branch interfaces, and the DFCN interface. |
+| `networks/` | Seg-AwMamba model, MambaSeg (including TAMC), V-Net, and the prediction-input DFCN. |
 | `utils/` | Paper objectives, alternating optimization, and checkpoint utilities. |
 | `train_seg_awmamba.py` | Train both branches and their critics. Save the segmentation weights for inference. |
 | `predict_seg_awmamba.py` | Load the trained segmentation branches and average their foreground probabilities. |
@@ -37,6 +37,19 @@ python predict_seg_awmamba.py --image case.pt --checkpoint seg_awmamba.pt \
 ```
 
 Prediction saves a foreground probability tensor shaped `[1,D,H,W]`. Select a custom component module with `--components` and use the same module for training and prediction. Both commands accept `--device` and `--help`.
+
+## Paper components on CUDA
+
+Use `networks.paper_components` to train or predict with the archived MambaSeg and V-Net branches and the two-cluster prediction-input DFCN. The public training entry uses the voxel-wise masked objective described below. The critic broadcasts a hard cluster assignment per sample and uses the default `--lambda-f 0`. The component names correspond to the paper and preserve the parameter keys of these archived networks.
+
+The checked environment uses PyTorch 2.2.0, MONAI 1.4.0, mamba-ssm 2.2.4 and dynamic-network-architectures 0.4.2. Install the CUDA build of mamba-ssm for your PyTorch environment. Preprocess patches to spatial dimensions divisible by 16 with more than one spatial site in the deepest feature map. For example, use `64 × 64 × 64` patches.
+
+```sh
+python train_seg_awmamba.py --components networks.paper_components --device cuda \
+  --labeled labeled.csv --unlabeled unlabeled.csv --steps 15000 --batch-size 2 --checkpoint model.pt
+python predict_seg_awmamba.py --components networks.paper_components --device cuda \
+  --image case.pt --checkpoint model.pt --output probability.pt
+```
 
 ## Objectives
 
