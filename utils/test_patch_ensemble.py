@@ -10,13 +10,7 @@ from tqdm import tqdm
 from skimage.measure import label
 
 
-# def getLargestCC(segmentation):
-#     labels = label(segmentation)
-#     assert (labels.max() != 0)  # assume at least 1 CC
-#     largestCC = labels == np.argmax(np.bincount(labels.flat)[1:]) + 1
-#     return largestCC
 def getLargestCC(segmentation):
-    # 检查分割图是否全为0
     if np.sum(segmentation) == 0:
         print("警告: 分割结果中没有前景像素")
         return segmentation
@@ -122,7 +116,6 @@ def test_all_case(model1_name,model2_name, num_outputs, model_1, model_2, image_
 def test_single_case_first_output(model, image, stride_xy, stride_z, patch_size, num_classes=1):
     w, h, d = image.shape
 
-    # if the size of image is less than patch_size, then padding it
     add_pad = False
     if w < patch_size[0]:
         w_pad = patch_size[0] - w
@@ -150,7 +143,6 @@ def test_single_case_first_output(model, image, stride_xy, stride_z, patch_size,
     sx = math.ceil((ww - patch_size[0]) / stride_xy) + 1
     sy = math.ceil((hh - patch_size[1]) / stride_xy) + 1
     sz = math.ceil((dd - patch_size[2]) / stride_z) + 1
-    # print("{}, {}, {}".format(sx, sy, sz))
     score_map = np.zeros((num_classes,) + image.shape).astype(np.float32)
     cnt = np.zeros(image.shape).astype(np.float32)
 
@@ -176,7 +168,7 @@ def test_single_case_first_output(model, image, stride_xy, stride_z, patch_size,
                     = cnt[xs:xs + patch_size[0], ys:ys + patch_size[1], zs:zs + patch_size[2]] + 1
 
     score_map = score_map / np.expand_dims(cnt, axis=0)
-    label_map = score_map[0] #(score_map[0] > 0.5).astype(np.int)
+    label_map = score_map[0]
     if add_pad:
         label_map = label_map[wl_pad:wl_pad + w, hl_pad:hl_pad + h, dl_pad:dl_pad + d]
         score_map = score_map[:, wl_pad:wl_pad + w, hl_pad:hl_pad + h, dl_pad:dl_pad + d]
@@ -184,7 +176,7 @@ def test_single_case_first_output(model, image, stride_xy, stride_z, patch_size,
 
 
 
-def calculate_metric_percase(pred, gt): # 计算每个case的dice, jc, hd, asd
+def calculate_metric_percase(pred, gt):
     dice = metric.binary.dc(pred, gt)
     jc = metric.binary.jc(pred, gt)
     hd = metric.binary.hd95(pred, gt)

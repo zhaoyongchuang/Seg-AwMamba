@@ -35,7 +35,6 @@ def calculate_metric_percase(pred, gt):
 
 def dice(input, target, ignore_index=None):
     smooth = 1.
-    # using clone, so that it can do change to original target.
     iflat = input.clone().view(-1)
     tflat = target.clone().view(-1)
     if ignore_index is not None:

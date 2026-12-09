@@ -116,13 +116,9 @@ def compute_fuzzy_entropy_loss(H_vox):
 
 
 def membership_entropy_weight(H_vox, alpha=5.0):
-    """Continuous DFCN weight exp(-alpha H) for voxel-wise membership entropy H."""
-
-
     return torch.exp(-alpha * H_vox)
 
 def entropy_weighted_peer_loss(pred_prob, pseudo_label, weight_map):
-    """Full-patch mean BCE to the detached peer target, weighted by receiving-branch entropy."""
     bce = F.binary_cross_entropy(pred_prob, pseudo_label, reduction='none')
     weighted = bce * weight_map
     return weighted.mean()
@@ -155,8 +151,6 @@ def similarity_fuzziness_regularization(features, sample_size=1024):
 import math
 
 def rampup_weight(epoch, max_epoch=100, max_val=1.0, smooth=False):
-    """Return a scalar in [0,max_val] that grows from 0->max_val over max_epoch.
-       If smooth True uses cubic smooth polynomial ramp; else exponential ramp."""
     if epoch < 0:
         return 0.0
     if epoch >= max_epoch:
@@ -172,12 +166,6 @@ lambda_unsup_final = 1.0
 lambda_adv_final = 0.5
 
 def compute_fuzzy_rank_weight(H_vox, keep_ratio=0.5, r1=0.3, r2=0.7, eps=1e-12):
-    """
-    H_vox: (B,1,D,H,W) fuzzy entropy per voxel (higher = more uncertain)
-    keep_ratio: fraction of voxels to mark as top confident (soft used in combination)
-    Returns: weight_map (B,1,D,H,W) float in (0,1]
-    Implementation: three-level soft weighting with small smoothing.
-    """
     B, C, D, H, W = H_vox.shape
     flat = H_vox.view(B, -1)
     N = flat.shape[1]
@@ -347,7 +335,6 @@ for epoch_num in iterator:
             soft_map_all_2, U_3d_all_2, H_vox_all_2, feats_all_2 = critic_2(volume_batch, y_all_logits_2)
 
 
-            # Each peer supplies a detached soft target to the other branch.
             pseudo_unlabeled_for_1 = u_outputs_np_2.detach().sigmoid()
             pseudo_unlabeled_for_2 = u_outputs_np_1.detach().sigmoid()
 
@@ -356,7 +343,6 @@ for epoch_num in iterator:
             loss_fuzzy_entropy_2 = compute_fuzzy_entropy_loss(H_vox_all_2.detach())
 
 
-            # This image-conditioned variant uses continuous weights; Eq. (13) defines hard-threshold TML.
             weight_map_1 = membership_entropy_weight(H_vox_all_1.detach(), alpha=5.0)
             weight_map_2 = membership_entropy_weight(H_vox_all_2.detach(), alpha=5.0)
 

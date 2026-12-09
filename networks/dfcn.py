@@ -4,7 +4,6 @@ import torch.nn.functional as F
 
 
 class FuzzyCMeans(nn.Module):
-    """Estimate continuous voxel memberships relative to learnable cluster centers."""
     def __init__(self, feat_dim, num_clusters=4, m=2.0, eps=1e-8):
         super().__init__()
         self.num_clusters = num_clusters
@@ -16,8 +15,6 @@ class FuzzyCMeans(nn.Module):
         self.centers = nn.Parameter(F.normalize(centers, p=2, dim=1))
 
     def forward(self, feats, detach_center=False):
-        """Return voxel memberships and their entropy. Warm-up fixes the centers."""
-
         B, C, D, H, W = feats.shape
 
 
@@ -79,8 +76,6 @@ class DFCN(nn.Module):
         )
 
     def forward(self, image, pred_logits, warmup=False, disagree=1.0):
-        """Fuse image and foreground logits to return a corrected probability, memberships, entropy and features."""
-
         B = image.size(0)
 
 

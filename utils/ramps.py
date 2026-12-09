@@ -16,7 +16,7 @@ ramp length in the same format, and returns a multiplier between
 import numpy as np
 
 
-def sigmoid_rampup(current, rampup_length): # 用于rampup的sigmoid函数
+def sigmoid_rampup(current, rampup_length):
     """Exponential rampup from https://arxiv.org/abs/1610.02242"""
     if rampup_length == 0:
         return 1.0
@@ -27,7 +27,6 @@ def sigmoid_rampup(current, rampup_length): # 用于rampup的sigmoid函数
 
 
 def linear_rampup(current, rampup_length):
-    """Linear rampup"""
     assert current >= 0 and rampup_length >= 0
     if current >= rampup_length:
         return 1.0

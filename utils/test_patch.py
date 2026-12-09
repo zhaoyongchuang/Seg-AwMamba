@@ -128,7 +128,6 @@ def test_all_case(model_name, num_outputs, model, image_list, num_classes, patch
 def test_single_case_first_output(model, image, stride_xy, stride_z, patch_size, num_classes=1):
     w, h, d = image.shape
 
-    # if the size of image is less than patch_size, then padding it
     add_pad = False
     if w < patch_size[0]:
         w_pad = patch_size[0]-w
@@ -155,7 +154,6 @@ def test_single_case_first_output(model, image, stride_xy, stride_z, patch_size,
     sx = math.ceil((ww - patch_size[0]) / stride_xy) + 1
     sy = math.ceil((hh - patch_size[1]) / stride_xy) + 1
     sz = math.ceil((dd - patch_size[2]) / stride_z) + 1
-    # print("{}, {}, {}".format(sx, sy, sz))
     score_map = np.zeros((num_classes, ) + image.shape).astype(np.float32)
     cnt = np.zeros(image.shape).astype(np.float32)
 

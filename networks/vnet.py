@@ -270,7 +270,6 @@ if __name__ == "__main__":
     model = VNet(n_channels=1,n_classes=2).to(device)
     x = torch.randn(1, 1, 96, 96, 96).to(device)
 
-    # 计算 FLOPs / MACs 和参数量
     macs, params = profile(model, inputs=(x, ), verbose=False)
     torch.cuda.synchronize()
     max_mem = torch.cuda.max_memory_allocated(device) / 1024**2  # MB

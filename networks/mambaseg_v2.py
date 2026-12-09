@@ -51,8 +51,6 @@ class BidirectionalMamba2Block(nn.Module):
         self.skip_scale = nn.Parameter(torch.ones(1))
 
     def _adjust_headdim(self, d_model, expand, n_chunks, target_multiple):
-        """Choose a head dimension compatible with the grouped Mamba2 scan."""
-
         if n_chunks == 0: n_chunks = 1
 
         headdim = d_model // n_chunks
@@ -128,7 +126,7 @@ class MambaEncoder(nn.Module):
 
 
 class MambaSegV2(nn.Module):
-    """Bidirectional MambaSeg variant used by the image-conditioned training entry."""
+    """Legacy bidirectional branch retained for existing checkpoints."""
     def __init__(
             self,
             in_chans=1,
